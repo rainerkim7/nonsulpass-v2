@@ -165,22 +165,32 @@ export async function POST(req: Request) {
           .select('id, faculty')
           .eq('univ_id', univId)
 
+        // 기존에 동일 계열로 저장된 배점 카드만 삭제하여 타 계열은 보존 (중복 누적 방지)
         const ruleIdsToDelete = (existingRules || [])
-          .filter((r: any) => r.faculty?.includes(currentFaculty))
+          .filter((r: any) => r.faculty?.includes(`[${currentFaculty}]`) || r.faculty?.includes(currentFaculty))
           .map((r: any) => r.id)
 
         if (ruleIdsToDelete.length > 0) {
           await supabase.from('scoring_rules').delete().in('id', ruleIdsToDelete)
         }
 
-        const scoringRows = scoringRules.map((s: any, idx: number) => ({
-          univ_id: univId,
-          faculty: s.faculty || currentFaculty,
-          chip: s.chip || currentFaculty,
-          score: s.score || '',
-          sub_desc: s.subDesc || '',
-          display_order: idx + 1
-        }))
+        const scoringRows = scoringRules.map((s: any, idx: number) => {
+          const rawFaculty = (s.faculty || '').trim()
+          const normalizedFaculty = !rawFaculty
+            ? `[${currentFaculty}]`
+            : rawFaculty.includes(`[${currentFaculty}]`) || rawFaculty.includes(currentFaculty)
+            ? rawFaculty
+            : `[${currentFaculty}] ${rawFaculty}`
+
+          return {
+            univ_id: univId,
+            faculty: normalizedFaculty,
+            chip: s.chip || currentFaculty,
+            score: s.score || '',
+            sub_desc: s.subDesc || '',
+            display_order: idx + 1
+          }
+        })
 
         await supabase.from('scoring_rules').insert(scoringRows)
       }

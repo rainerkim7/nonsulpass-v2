@@ -156,12 +156,12 @@ export default function HomePage({
                   {targetUniversities.length} / 6개 선택됨
                 </span>
                 <span className="text-xs font-bold px-2.5 py-0.5 rounded-full bg-emerald-100/90 text-emerald-800 border border-emerald-200">
-                  패스 크래딧 {globalRemainingCredits}회
+                  패스 포인트 {globalRemainingCredits}P
                 </span>
               </div>
-              <h2 className="univ-title">나의 목표 대학 & 패스 크래딧</h2>
+              <h2 className="univ-title">나의 목표 대학 & 패스 포인트</h2>
               <p className="univ-subtitle">
-                크래딧은 전 대학에서 자유롭게 사용할 수 있으며, 목표 대학은 최대 6개까지 등록가능.
+                포인트는 전 대학에서 자유롭게 사용할 수 있습니다 (실전 채점 10P · 사진 변환 2P · 연습장 1P).
               </p>
             </div>
 

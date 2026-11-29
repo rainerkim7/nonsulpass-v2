@@ -44,12 +44,14 @@
 
 .home-nav {
   display: flex;
+  align-items: center;
   gap: 32px;
   margin-left: auto;
   margin-right: 40px;
 }
 
-.home-nav a {
+.home-nav > a,
+.home-nav .home-nav-trigger {
   color: #cbd5e1;
   font-size: 14px;
   font-weight: 600;
@@ -57,12 +59,15 @@
   transition: color 0.15s;
 }
 
-.home-nav a:hover,
-.home-nav a.active {
+.home-nav > a:hover,
+.home-nav > a.active,
+.home-nav .home-nav-trigger:hover,
+.home-nav .home-nav-trigger.active {
   color: #93c5fd;
 }
 
-.home-nav a.active {
+.home-nav > a.active,
+.home-nav .home-nav-trigger.active {
   font-weight: 700;
 }
 

@@ -36,7 +36,7 @@ import ManuscriptModal from './ManuscriptModal'
 import HandwritingOcrModal from './HandwritingOcrModal'
 import PromptInspectorModal from './PromptInspectorModal'
 import PassPurchaseModal from '@/components/payment/PassPurchaseModal'
-import { useUserPass } from '@/lib/use-user-pass'
+import { useUserPass, POINT_COST_GRADING, POINT_COST_OCR } from '@/lib/use-user-pass'
 import { renderFormattedParagraph } from './PassageContentRenderer'
 import SubmissionHistorySection, { type SubmissionHistoryItem } from './SubmissionHistorySection'
 import { ModelAnswerModal, RubricModal, GradingLoadingOverlay } from './ExamReferenceModals'
@@ -549,9 +549,10 @@ export default function ExamWorkspace({
       return
     }
 
-    // 3. 관리자(admin)가 아닌 일반 학생의 경우 채점 요청 전 자격(잔여 크레딧, 쿨다운, 5회 상한)만 먼저 검증 (차감은 채점 완료 후 수행)
+    // 3. 관리자(admin)가 아닌 일반 학생의 경우 채점 요청 전 자격(잔여 포인트 10P 이상, 쿨다운, 5회 상한)만 먼저 검증 (차감은 채점 완료 후 수행)
     if (!isAdmin) {
-      if (remainingCredits <= 0) {
+      if (remainingCredits < POINT_COST_GRADING) {
+        alert(`실전 정밀 채점에는 ${POINT_COST_GRADING}P가 필요합니다 (현재 잔여: ${remainingCredits}P). 포인트 충전 페이지로 이동합니다.`)
         openPurchaseModal()
         return
       }
@@ -700,14 +701,14 @@ export default function ExamWorkspace({
               type="button"
               onClick={openPurchaseModal}
               className={`flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-semibold transition cursor-pointer ${
-                remainingCredits > 0
+                remainingCredits >= POINT_COST_GRADING
                   ? 'bg-blue-500/15 hover:bg-blue-500/25 border border-blue-500/35 text-blue-300'
                   : 'bg-amber-500/15 hover:bg-amber-500/25 border border-amber-500/35 text-amber-300 animate-pulse'
               }`}
-              title="클릭하여 이용권 확인 및 채점권 추가 충전"
+              title="클릭하여 포인트 확인 및 추가 충전 (실전 채점 10P · 사진 변환 2P · 연습장 1P)"
             >
-              <Coins size={14} className={remainingCredits > 0 ? 'text-blue-400' : 'text-amber-400'} />
-              <span>패스 크레딧: <strong>{remainingCredits}회</strong></span>
+              <Coins size={14} className={remainingCredits >= POINT_COST_GRADING ? 'text-blue-400' : 'text-amber-400'} />
+              <span>패스 포인트: <strong>{remainingCredits}P</strong></span>
             </button>
           ) : (
             <button
@@ -1186,8 +1187,8 @@ export default function ExamWorkspace({
               <button
                 type="button"
                 onClick={() => {
-                  if (!isAdmin && remainingCredits <= 0) {
-                    alert('사진 입력(AI 손글씨 변환)을 이용하려면 패스 크래딧이 1회 이상 필요합니다. 크래딧 충전 페이지로 이동합니다.')
+                  if (!isAdmin && remainingCredits < POINT_COST_OCR) {
+                    alert(`사진 입력(AI 손글씨 변환)을 이용하려면 ${POINT_COST_OCR}P 이상 필요합니다 (현재 잔여: ${remainingCredits}P). 포인트 충전 페이지로 이동합니다.`)
                     openPurchaseModal()
                     return
                   }

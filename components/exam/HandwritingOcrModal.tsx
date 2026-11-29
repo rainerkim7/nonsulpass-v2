@@ -242,9 +242,9 @@ export default function HandwritingOcrModal({
       return
     }
 
-    // 일반 학생은 잔여 크래딧 1회 이상 필요 (실패 시에는 차감하지 않음)
-    if (!isAdmin && remainingCredits !== undefined && remainingCredits <= 0) {
-      setErrorMsg('잔여 패스 크래딧이 부족합니다. 크래딧을 충전한 후 이용해 주세요.')
+    // 일반 학생은 잔여 포인트 2P 이상 필요 (실패 시에는 차감하지 않음)
+    if (!isAdmin && remainingCredits !== undefined && remainingCredits < 2) {
+      setErrorMsg(`사진 변환(OCR)에는 2P가 필요합니다 (현재 잔여: ${remainingCredits}P). 포인트를 충전한 후 이용해 주세요.`)
       if (onOpenPurchaseModal) {
         onOpenPurchaseModal()
       }
@@ -924,10 +924,10 @@ export default function HandwritingOcrModal({
                 marginRight: 'auto',
                 fontSize: '12px',
                 fontWeight: 600,
-                color: remainingCredits > 0 ? '#4338ca' : '#dc2626',
+                color: remainingCredits >= 2 ? '#4338ca' : '#dc2626',
               }}
             >
-              * 변환 성공 시 패스 크래딧 1회 차감 (잔여: {remainingCredits}회 · 실패 시 미차감)
+              * 변환 성공 시 2P 차감 (잔여: {remainingCredits}P · 실패 시 미차감)
             </span>
           )}
           <button

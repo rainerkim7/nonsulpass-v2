@@ -88,15 +88,50 @@ export default function UniversityDetailPage({
     return list.length > 0 ? Array.from(new Set(list)) : ['인문계열 (공통)']
   }, [univId, exams, trends])
 
-  const [selectedFacultyTab, setSelectedFacultyTab] = useState<string>(
-    UNIVERSITY_EXAM_TRACKS[univId]?.[0] || ''
-  )
+  // 대학별 마지막 선택 모집 계열을 localStorage에 기억하여 답안 작성 페이지 왕복 시에도 선택 상태 유지
+  const facultyStorageKey = `nonsulpass_univ_faculty_${univId}`
+  const [selectedFacultyTab, setSelectedFacultyTab] = useState<string>(() => {
+    if (typeof window !== 'undefined') {
+      try {
+        const saved = localStorage.getItem(`nonsulpass_univ_faculty_${univId}`)
+        if (saved) return saved
+      } catch {}
+    }
+    return UNIVERSITY_EXAM_TRACKS[univId]?.[0] || ''
+  })
+
+  // 사용자가 명시적으로 모집 계열 버튼을 클릭했을 때만 localStorage에 저장 (초기 로딩 중 덮어쓰기 방지)
+  const handleSelectFacultyTab = (fac: string) => {
+    setSelectedFacultyTab(fac)
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(facultyStorageKey, fac)
+      } catch {}
+    }
+  }
 
   useEffect(() => {
-    if (availableFaculties.length > 0 && (!selectedFacultyTab || !availableFaculties.includes(selectedFacultyTab))) {
+    if (availableFaculties.length === 0) return
+
+    // 저장된 계열이 현재 대학의 유효 목록에 있으면 최우선 복원
+    let savedFaculty: string | null = null
+    if (typeof window !== 'undefined') {
+      try {
+        savedFaculty = localStorage.getItem(facultyStorageKey)
+      } catch {}
+    }
+
+    if (savedFaculty && availableFaculties.includes(savedFaculty)) {
+      if (selectedFacultyTab !== savedFaculty) {
+        setSelectedFacultyTab(savedFaculty)
+      }
+      return
+    }
+
+    if (!selectedFacultyTab || !availableFaculties.includes(selectedFacultyTab)) {
       setSelectedFacultyTab(availableFaculties[0])
     }
-  }, [availableFaculties, selectedFacultyTab])
+  }, [availableFaculties, selectedFacultyTab, facultyStorageKey])
 
   // Supabase DB에서 최신 데이터 비동기 동기화
   useEffect(() => {
@@ -255,7 +290,7 @@ export default function UniversityDetailPage({
                     <button
                       key={fac}
                       type="button"
-                      onClick={() => setSelectedFacultyTab(fac)}
+                      onClick={() => handleSelectFacultyTab(fac)}
                       className={`px-3 py-1.5 rounded-lg text-xs font-bold transition-all duration-150 ${
                         isSelected
                           ? 'bg-blue-600 text-white shadow-sm shadow-blue-500/30 ring-1 ring-blue-400'

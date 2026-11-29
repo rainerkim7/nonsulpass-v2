@@ -12,12 +12,17 @@ import type { UserPass, CreditDeductionResult, PassType } from '@/types/payment'
 
 export const GLOBAL_CREDIT_UNIV = 'ALL'
 
-// 패스 크래딧 패키지 가격 및 횟수 매핑 테이블
+// 기능별 AI 포인트 차등 차감 단가 상수
+export const POINT_COST_GRADING = 10 // 대학 실전 논술 정밀 채점 리포트: 10P
+export const POINT_COST_OCR = 2      // 손글씨 답안지 사진 변환(OCR): 2P
+export const POINT_COST_WRITING = 1  // 논술 연습장 AI 즉석 미니 피드백: 1P
+
+// 패스 포인트 패키지 가격 및 포인트 매핑 테이블 (100P=3,300원 기준)
 export const CREDIT_PACKAGE_MAP: Record<string, { credits: number; amount: number; productType: string }> = {
-  credit_10: { credits: 10, amount: 3300, productType: 'CREDIT_10' },
-  credit_30: { credits: 30, amount: 9900, productType: 'CREDIT_30' },
-  credit_60: { credits: 60, amount: 19800, productType: 'CREDIT_60' },
-  credit_90: { credits: 90, amount: 29700, productType: 'CREDIT_90' },
+  credit_10: { credits: 100, amount: 3300, productType: 'CREDIT_10' },
+  credit_30: { credits: 300, amount: 9900, productType: 'CREDIT_30' },
+  credit_60: { credits: 600, amount: 19800, productType: 'CREDIT_60' },
+  credit_90: { credits: 900, amount: 29700, productType: 'CREDIT_90' },
 }
 
 export function useUserPass(university?: string) {
@@ -205,12 +210,12 @@ export function useUserPass(university?: string) {
         .order('expires_at', { ascending: true })
 
       const totalAvail = (passes || []).reduce((acc, p) => acc + (p.remaining_credits || 0), 0)
-      if (!passes || passes.length === 0 || totalAvail <= 0) {
+      if (!passes || passes.length === 0 || totalAvail < POINT_COST_GRADING) {
         return {
           success: false,
           code: 'NO_CREDITS',
-          message: '잔여 채점 크레딧이 모두 소진되었습니다. 통합 크레딧을 충전한 후 이용해 주세요.',
-          remaining_credits: 0,
+          message: `실전 정밀 채점에는 ${POINT_COST_GRADING}P가 필요합니다 (현재 잔여: ${totalAvail}P). 포인트를 충전한 후 이용해 주세요.`,
+          remaining_credits: totalAvail,
         }
       }
 
@@ -231,8 +236,68 @@ export function useUserPass(university?: string) {
   }
 
   /**
-   * AI 채점 완료 후 DB 크레딧 1회 차감 및 문항별 응시 기록 갱신 함수
-   * - 관리자가 동적으로 설정한 쿨다운/최대횟수 정책과 100% 호환되도록 DB 직접 차감 및 로그 기록 수행
+   * 공용 다중 패스 포인트 차감 헬퍼
+   * - 만료일이 가장 임박한 활성 패스부터 순서대로 요청 포인트(amount)를 분할 차감
+   */
+  const deductPointsFromPasses = async (
+    amount: number,
+    purposeLabel: string
+  ): Promise<{ success: boolean; code: 'OK' | 'NO_CREDITS' | 'ERROR'; message: string; remaining_credits?: number }> => {
+    if (!user) {
+      return { success: false, code: 'ERROR', message: '로그인이 필요합니다.' }
+    }
+    const nowIso = new Date().toISOString()
+    const { data: activePasses, error: passErr } = await supabase
+      .from('user_passes')
+      .select('id, remaining_credits')
+      .eq('user_id', user.id)
+      .eq('university', GLOBAL_CREDIT_UNIV)
+      .eq('is_active', true)
+      .gt('expires_at', nowIso)
+      .gt('remaining_credits', 0)
+      .order('expires_at', { ascending: true })
+
+    if (passErr) {
+      return { success: false, code: 'ERROR', message: passErr.message }
+    }
+
+    const totalAvail = (activePasses || []).reduce((acc, p) => acc + (p.remaining_credits || 0), 0)
+    if (!activePasses || activePasses.length === 0 || totalAvail < amount) {
+      return {
+        success: false,
+        code: 'NO_CREDITS',
+        message: `${purposeLabel}에는 ${amount}P가 필요합니다 (현재 잔여: ${totalAvail}P). 포인트를 충전해 주세요.`,
+        remaining_credits: totalAvail,
+      }
+    }
+
+    let remainingToDeduct = amount
+    for (const passRow of activePasses) {
+      if (remainingToDeduct <= 0) break
+      const rowAvail = passRow.remaining_credits || 0
+      const take = Math.min(rowAvail, remainingToDeduct)
+      const nextVal = rowAvail - take
+      const { error: updErr } = await supabase
+        .from('user_passes')
+        .update({ remaining_credits: nextVal, updated_at: nowIso })
+        .eq('id', passRow.id)
+      if (updErr) {
+        return { success: false, code: 'ERROR', message: updErr.message }
+      }
+      remainingToDeduct -= take
+    }
+
+    const afterTotal = totalAvail - amount
+    return {
+      success: true,
+      code: 'OK',
+      message: `${purposeLabel}으로 ${amount}P가 차감되었습니다.`,
+      remaining_credits: afterTotal,
+    }
+  }
+
+  /**
+   * AI 실전 정밀 채점 완료 후 DB 포인트 10P 차감 및 문항별 응시 기록 갱신 함수
    */
   const consumeCredit = async (examId: string, questionId: string): Promise<CreditDeductionResult> => {
     if (!user) {
@@ -254,44 +319,13 @@ export function useUserPass(university?: string) {
     try {
       const nowIso = new Date().toISOString()
 
-      // 1) 만료일이 가장 임박한 통합('ALL') 크레딧 1건 조회
-      const { data: targetPass, error: passErr } = await supabase
-        .from('user_passes')
-        .select('id, remaining_credits')
-        .eq('user_id', user.id)
-        .eq('university', GLOBAL_CREDIT_UNIV)
-        .eq('is_active', true)
-        .gt('expires_at', nowIso)
-        .gt('remaining_credits', 0)
-        .order('expires_at', { ascending: true })
-        .limit(1)
-        .maybeSingle()
-
-      if (passErr || !targetPass) {
-        return {
-          success: false,
-          code: 'NO_CREDITS',
-          message: '잔여 채점 크레딧이 모두 소진되었습니다. 통합 크레딧을 충전해 주세요.',
-          remaining_credits: 0,
-        }
+      // 1) 실전 정밀 채점 10P 차감
+      const deductRes = await deductPointsFromPasses(POINT_COST_GRADING, '실전 AI 정밀 채점')
+      if (!deductRes.success) {
+        return deductRes
       }
 
-      const nextCredits = Math.max(0, (targetPass.remaining_credits || 1) - 1)
-
-      // 2) 크레딧 1회 차감 업데이트
-      const { error: updateErr } = await supabase
-        .from('user_passes')
-        .update({
-          remaining_credits: nextCredits,
-          updated_at: nowIso,
-        })
-        .eq('id', targetPass.id)
-
-      if (updateErr) {
-        throw updateErr
-      }
-
-      // 3) 문항별 응시 횟수 및 최근 제출 시각 기록 갱신
+      // 2) 문항별 응시 횟수 및 최근 제출 시각 기록 갱신
       const { data: existingLog } = await supabase
         .from('exam_attempt_logs')
         .select('id, attempt_count')
@@ -327,143 +361,108 @@ export function useUserPass(university?: string) {
       return {
         success: true,
         code: 'OK',
-        message: '채점 크레딧이 1회 사용되었습니다.',
-        remaining_credits: nextCredits,
+        message: `실전 AI 정밀 채점으로 ${POINT_COST_GRADING}P가 차감되었습니다.`,
+        remaining_credits: deductRes.remaining_credits,
         attempt_count: nextAttemptCount,
       }
     } catch (err: any) {
-      console.error('[useUserPass] 크레딧 차감 실패:', err)
+      console.error('[useUserPass] 포인트 차감 실패:', err)
       return {
         success: false,
         code: 'ERROR',
-        message: err.message || '채점 크레딧 차감 중 네트워크 오류가 발생했습니다.'
+        message: err.message || '채점 포인트 차감 중 네트워크 오류가 발생했습니다.'
       }
     }
   }
 
   /**
-   * 사진 입력(AI 손글씨 OCR 변환) 성공 시 순수 크래딧만 1회 차감하는 함수
-   * - 문항별 채점 응시 횟수(5회 상한) 및 재제출 쿨다운(3분)에는 영향을 주지 않음
+   * 사진 입력(AI 손글씨 OCR 변환) 성공 시 2P 차감하는 함수
+   * - 문항별 채점 응시 횟수 및 재제출 쿨다운에는 영향을 주지 않음
    */
   const consumeOcrCredit = async (): Promise<CreditDeductionResult> => {
-    if (!user) {
-      return {
-        success: false,
-        code: 'ERROR',
-        message: '로그인이 필요합니다.',
-      }
-    }
-
     try {
-      const nowIso = new Date().toISOString()
-
-      const { data: targetPass, error: passErr } = await supabase
-        .from('user_passes')
-        .select('id, remaining_credits')
-        .eq('user_id', user.id)
-        .eq('university', GLOBAL_CREDIT_UNIV)
-        .eq('is_active', true)
-        .gt('expires_at', nowIso)
-        .gt('remaining_credits', 0)
-        .order('expires_at', { ascending: true })
-        .limit(1)
-        .maybeSingle()
-
-      if (passErr || !targetPass) {
-        return {
-          success: false,
-          code: 'NO_CREDITS',
-          message: '잔여 패스 크래딧이 부족합니다. 크래딧을 충전한 후 이용해 주세요.',
-          remaining_credits: 0,
-        }
-      }
-
-      const nextCredits = Math.max(0, (targetPass.remaining_credits || 1) - 1)
-
-      const { error: updateErr } = await supabase
-        .from('user_passes')
-        .update({
-          remaining_credits: nextCredits,
-          updated_at: nowIso,
-        })
-        .eq('id', targetPass.id)
-
-      if (updateErr) throw updateErr
-
+      const deductRes = await deductPointsFromPasses(POINT_COST_OCR, '사진 입력(OCR)')
+      if (!deductRes.success) return deductRes
       await fetchPass()
-
-      return {
-        success: true,
-        code: 'OK',
-        message: '사진 입력(OCR)으로 패스 크래딧 1회가 차감되었습니다.',
-        remaining_credits: nextCredits,
-      }
+      return deductRes
     } catch (err: any) {
-      console.error('[useUserPass] OCR 크래딧 차감 실패:', err)
+      console.error('[useUserPass] OCR 포인트 차감 실패:', err)
       return {
         success: false,
         code: 'ERROR',
-        message: err.message || '크래딧 차감 중 오류가 발생했습니다.',
+        message: err.message || '포인트 차감 중 오류가 발생했습니다.',
       }
     }
   }
 
   /**
-   * 이미 차감된 크레딧 1회 및 시도 횟수를 원상 복구(환불)하는 안전장치 함수
-   * - React 클로저의 이전(Stale) userPass 대신 DB의 실시간 행을 직접 조회하여 복구함으로써 +1 초과 증가 버그 원천 차단
+   * 논술 연습장 AI 즉석 미니 피드백 성공 시 1P 차감하는 함수
+   */
+  const consumeWritingCredit = async (): Promise<CreditDeductionResult> => {
+    try {
+      const deductRes = await deductPointsFromPasses(POINT_COST_WRITING, '논술 연습장 AI 피드백')
+      if (!deductRes.success) return deductRes
+      await fetchPass()
+      return deductRes
+    } catch (err: any) {
+      console.error('[useUserPass] 연습장 포인트 차감 실패:', err)
+      return {
+        success: false,
+        code: 'ERROR',
+        message: err.message || '포인트 차감 중 오류가 발생했습니다.',
+      }
+    }
+  }
+
+  /**
+   * 이미 차감된 실전 채점 포인트(10P) 및 시도 횟수를 원상 복구(환불)하는 안전장치 함수
    */
   const refundCredit = async (examId: string, questionId: string): Promise<boolean> => {
     if (!user || !university) return false
 
     try {
-      const { error: rpcErr } = await supabase.rpc('refund_grading_credit', {
-        p_user_id: user.id,
-        p_university: university,
-        p_exam_id: examId,
-        p_question_id: questionId,
-      })
+      const nowIso = new Date().toISOString()
+      const { data: latestPass } = await supabase
+        .from('user_passes')
+        .select('id, remaining_credits, total_credits')
+        .eq('user_id', user.id)
+        .eq('university', GLOBAL_CREDIT_UNIV)
+        .eq('is_active', true)
+        .gt('expires_at', nowIso)
+        .order('updated_at', { ascending: false })
+        .limit(1)
+        .maybeSingle()
 
-      if (rpcErr) {
-        // RPC 미등록 환경을 대비한 DB 실시간 조회 기반 복구 폴백 (Stale Closure 방지)
-        const nowIso = new Date().toISOString()
-        const { data: latestPass } = await supabase
+      if (latestPass && latestPass.remaining_credits < latestPass.total_credits) {
+        const restored = Math.min(
+          latestPass.total_credits,
+          latestPass.remaining_credits + POINT_COST_GRADING
+        )
+        await supabase
           .from('user_passes')
-          .select('id, remaining_credits, total_credits')
-          .eq('user_id', user.id)
-          .eq('university', GLOBAL_CREDIT_UNIV)
-          .eq('is_active', true)
-          .gt('expires_at', nowIso)
-          .order('updated_at', { ascending: false })
-          .limit(1)
-          .maybeSingle()
+          .update({
+            remaining_credits: restored,
+            updated_at: nowIso,
+          })
+          .eq('id', latestPass.id)
+      }
 
-        if (latestPass && latestPass.remaining_credits < latestPass.total_credits) {
-          await supabase
-            .from('user_passes')
-            .update({
-              remaining_credits: latestPass.remaining_credits + 1,
-              updated_at: new Date().toISOString(),
-            })
-            .eq('id', latestPass.id)
-        }
+      const { data: logRow } = await supabase
+        .from('exam_attempt_logs')
+        .select('id, attempt_count')
+        .eq('user_id', user.id)
+        .eq('exam_id', examId)
+        .eq('question_id', questionId)
+        .maybeSingle()
 
-        const { data: logRow } = await supabase
+      if (logRow) {
+        await supabase
           .from('exam_attempt_logs')
-          .select('id, attempt_count')
-          .eq('user_id', user.id)
-          .eq('exam_id', examId)
-          .eq('question_id', questionId)
-          .maybeSingle()
-
-        if (logRow) {
-          await supabase
-            .from('exam_attempt_logs')
-            .update({
-              attempt_count: Math.max(0, (logRow.attempt_count || 1) - 1),
-              last_submitted_at: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
-            })
-            .eq('id', logRow.id)
-        }
+          .update({
+            attempt_count: Math.max(0, (logRow.attempt_count || 1) - 1),
+            last_submitted_at: new Date(Date.now() - 10 * 60 * 1000).toISOString(),
+          })
+          .eq('id', logRow.id)
       }
 
       await fetchPass()
@@ -567,6 +566,7 @@ export function useUserPass(university?: string) {
     checkCreditEligibility,
     consumeCredit,
     consumeOcrCredit,
+    consumeWritingCredit,
     refundCredit,
     grantPass,
     isPurchaseModalOpen,

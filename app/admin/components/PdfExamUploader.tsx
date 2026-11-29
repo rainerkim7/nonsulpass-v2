@@ -80,20 +80,15 @@ export default function PdfExamUploader({
   const [selectedAiModel, setSelectedAiModel] = useState<string>('gemini-3.1-pro-preview')
   const [aiInstruction, setAiInstruction] = useState<string>('')
   const [isAnalyzingPdf, setIsAnalyzingPdf] = useState<boolean>(false)
-  // 2-1-B. AI 추출 대상 선택 (1·2단계 문항 / 대학 페이지 '출제 경향(tab2)' & '채점 기준(tab3)')
-  // 수정 모드 진입 시 기존 문항 덮어쓰기를 방지하기 위해 includeQuestions는 기본 해제(false)
-  const [includeQuestions, setIncludeQuestions] = useState<boolean>(!editExamId)
-  const [includeTrends, setIncludeTrends] = useState<boolean>(true)
-  const [includeScoring, setIncludeScoring] = useState<boolean>(true)
+  // 2-1-B. AI 추출 대상 선택 (기본 목적: 1·2단계 문항·채점기준·예시답안만 기본 체크)
+  const [includeQuestions, setIncludeQuestions] = useState<boolean>(true)
+  const [includeTrends, setIncludeTrends] = useState<boolean>(false)
+  const [includeScoring, setIncludeScoring] = useState<boolean>(false)
   const [extractedTrends, setExtractedTrends] = useState<any[]>([])
   const [extractedScoring, setExtractedScoring] = useState<{ scoringRules: any[]; rubrics: any[] } | null>(null)
   const [saveTrendsWithExam, setSaveTrendsWithExam] = useState<boolean>(true)
   const [saveScoringWithExam, setSaveScoringWithExam] = useState<boolean>(true)
   const [isSavingTabsOnly, setIsSavingTabsOnly] = useState<boolean>(false)
-
-  React.useEffect(() => {
-    setIncludeQuestions(!editExamId)
-  }, [editExamId])
 
   // 2-2. 「2. 문항 및 제시문」 페이지만 자동 분리 + 반복 배경 학교 로고 워터마크 제거 상태
   const [sliceStartPage, setSliceStartPage] = useState<number>(1)

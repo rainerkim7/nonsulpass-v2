@@ -129,7 +129,7 @@ export default function PassPurchaseModal({
                     전 대학 공용
                   </span>
                   <h3 className="text-lg font-bold text-white tracking-tight">
-                    논술패스 패스 크래딧 충전
+                    논술패스 패스 포인트 충전
                   </h3>
                 </div>
               </div>
@@ -162,11 +162,16 @@ export default function PassPurchaseModal({
             </div>
           )}
 
-          {/* 1. 패스 크래딧 패키지 선택 카드 그리드 (2x2) */}
+          {/* 1. 패스 포인트 패키지 선택 카드 그리드 (2x2) */}
           <div>
-            <label className="text-xs font-bold text-slate-300 uppercase tracking-wider block mb-3">
-              패스 크래딧 패키지 선택
-            </label>
+            <div className="flex items-center justify-between flex-wrap gap-2 mb-3">
+              <label className="text-xs font-bold text-slate-300 uppercase tracking-wider">
+                패스 포인트 패키지 선택
+              </label>
+              <span className="text-[11px] font-semibold text-blue-300 bg-blue-500/15 border border-blue-500/30 px-2.5 py-0.5 rounded-full">
+                실전 채점 10P · 사진 변환 2P · 연습장 1P
+              </span>
+            </div>
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               {products.map((prod) => {
                 const isSelected = selectedProduct.id === prod.id
@@ -193,7 +198,7 @@ export default function PassPurchaseModal({
                           {prod.price.toLocaleString()}원
                         </span>
                         <span className="text-[11px] text-slate-400 font-normal">
-                          / {prod.credits}회
+                          / {prod.credits}P
                         </span>
                       </div>
                     </div>
