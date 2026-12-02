@@ -75,6 +75,9 @@ export default function PdfExamUploader({
   const [sharedPdfUrl, setSharedPdfUrl] = useState<string>('')
   const [sharedPdfName, setSharedPdfName] = useState<string>('')
   const [isUploadingSharedPdf, setIsUploadingSharedPdf] = useState<boolean>(false)
+  // 2-0. 추가 참고 PDF 목록 (문제지와 문항카드/해설/채점기준/예시답안이 별도 파일로 분리된 대학용 다중 첨부)
+  const [extraPdfFiles, setExtraPdfFiles] = useState<Array<{ url: string; name: string }>>([])
+  const [isUploadingExtraPdfs, setIsUploadingExtraPdfs] = useState<boolean>(false)
 
   // 2-1. 업로드된 PDF 멀티모달 AI 자동 분석 상태
   const [selectedAiModel, setSelectedAiModel] = useState<string>('gemini-3.1-pro-preview')
@@ -117,6 +120,7 @@ export default function PdfExamUploader({
     if (!editExamId) return
     let cancelled = false
     setIsLoadingEditExam(true)
+    setExtraPdfFiles([])
     fetch(`/api/admin/exams?id=${encodeURIComponent(editExamId)}`, { cache: 'no-store' })
       .then((res) => res.json())
       .then((result) => {
@@ -331,7 +335,7 @@ export default function PdfExamUploader({
     return { url: result.url, name: file.name }
   }
 
-  // 통합 문제지 PDF 업로드
+  // 통합 문제지 PDF 업로드 (대표 문제지 — 문제·제시문 페이지 분리 및 시작 페이지 기준)
   const handleUploadSharedPdf = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
     e.target.value = ''
@@ -343,7 +347,7 @@ export default function PdfExamUploader({
       setSharedPdfUrl(uploaded.url)
       setSharedPdfName(uploaded.name)
       setIsPdfSliced(false)
-      showNotice('success', `통합 문제지 PDF("${uploaded.name}")가 업로드되었습니다. 아래에서 AI 자동 분석 및 문제 페이지만 분리할 수 있습니다.`)
+      showNotice('success', `대표 문제지 PDF("${uploaded.name}")가 업로드되었습니다. 해설/문항카드 PDF가 별도 파일이면 아래에서 추가 첨부할 수 있습니다.`)
     } catch (err: any) {
       showNotice('error', err.message || '통합 PDF 업로드 실패')
     } finally {
@@ -351,10 +355,55 @@ export default function PdfExamUploader({
     }
   }
 
-  // ✨ 업로드된 통합 PDF를 AI로 자동 분석하여 선택한 항목(1·2단계 문항 / 출제 경향 / 채점 기준)만 자동 채우기
+  // 추가 참고 PDF 다중 업로드 (문항카드·해설·채점기준·예시답안 등 여러 파일 동시 선택 가능)
+  const handleUploadExtraPdfs = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const files = Array.from(e.target.files || [])
+    e.target.value = ''
+    if (files.length === 0) return
+
+    setIsUploadingExtraPdfs(true)
+    try {
+      const uploadedList: Array<{ url: string; name: string }> = []
+      for (const file of files) {
+        const uploaded = await uploadPdfFile(file)
+        uploadedList.push(uploaded)
+      }
+      setExtraPdfFiles((prev) => [...prev, ...uploadedList])
+      showNotice(
+        'success',
+        `추가 참고 PDF ${uploadedList.length}개(${uploadedList.map((f) => f.name).join(', ')})가 첨부되었습니다. AI 자동 분석 시 모든 PDF를 통합 판독합니다.`
+      )
+    } catch (err: any) {
+      showNotice('error', err.message || '추가 PDF 업로드 실패')
+    } finally {
+      setIsUploadingExtraPdfs(false)
+    }
+  }
+
+  // 추가 참고 PDF 개별 제거
+  const handleRemoveExtraPdf = (targetIdx: number) => {
+    setExtraPdfFiles((prev) => prev.filter((_, idx) => idx !== targetIdx))
+  }
+
+  // 추가 참고 PDF 중 하나를 대표 문제지 PDF(1번)로 승격 (기존 대표 PDF는 추가 목록으로 이동)
+  const handlePromoteExtraPdfToPrimary = (targetIdx: number) => {
+    const picked = extraPdfFiles[targetIdx]
+    if (!picked) return
+    const prevPrimary = sharedPdfUrl ? { url: sharedPdfUrl, name: sharedPdfName || '기존 대표 문제지.pdf' } : null
+    setSharedPdfUrl(picked.url)
+    setSharedPdfName(picked.name)
+    setIsPdfSliced(false)
+    setExtraPdfFiles((prev) => {
+      const rest = prev.filter((_, idx) => idx !== targetIdx)
+      return prevPrimary ? [prevPrimary, ...rest] : rest
+    })
+    showNotice('success', `"${picked.name}"을(를) 대표 문제지 PDF(페이지 번호·분리 기준)로 지정했습니다.`)
+  }
+
+  // ✨ 업로드된 통합 PDF (+ 추가 참고 PDF 전체)를 AI로 통합 분석하여 선택한 항목(1·2단계 문항 / 출제 경향 / 채점 기준)만 자동 채우기
   const handleAnalyzeSharedPdf = async () => {
-    if (!sharedPdfUrl) {
-      showNotice('error', '먼저 통합 문제지/보고서 PDF를 업로드해 주세요.')
+    if (!sharedPdfUrl && extraPdfFiles.length === 0) {
+      showNotice('error', '먼저 대표 문제지 또는 참고 PDF를 1개 이상 업로드해 주세요.')
       return
     }
     if (!includeQuestions && !includeTrends && !includeScoring) {
@@ -362,13 +411,20 @@ export default function PdfExamUploader({
       return
     }
 
+    // 대표 PDF가 비어 있고 추가 PDF만 있을 경우 첫 번째 추가 PDF를 대표로 사용
+    const primaryPdfUrl = sharedPdfUrl || extraPdfFiles[0].url
+    const primaryPdfName = sharedPdfUrl ? sharedPdfName : extraPdfFiles[0].name
+    const remainingExtras = sharedPdfUrl ? extraPdfFiles : extraPdfFiles.slice(1)
+
     setIsAnalyzingPdf(true)
     try {
       const res = await fetch('/api/admin/analyze-pdf-exam', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          pdfUrl: sharedPdfUrl,
+          pdfUrl: primaryPdfUrl,
+          extraPdfUrls: remainingExtras.map((f) => f.url),
+          pdfNames: [primaryPdfName, ...remainingExtras.map((f) => f.name)],
           univId: selectedUniv,
           univName,
           targetFaculty,
@@ -756,6 +812,7 @@ export default function PdfExamUploader({
         setSummary('')
         setSharedPdfUrl('')
         setSharedPdfName('')
+        setExtraPdfFiles([])
         setQuestions([createEmptyDraftQuestion(0), createEmptyDraftQuestion(1)])
         setExtractedTrends([])
         setExtractedScoring(null)
@@ -994,7 +1051,7 @@ export default function PdfExamUploader({
           </div>
         </div>
 
-        {/* 통합 문제지 PDF 업로드 박스 (방식 B: PDF 1개 + 문항별 시작 페이지 지정) */}
+        {/* 통합 문제지 PDF + 추가 참고 PDF(문항카드·해설·채점기준 등) 다중 업로드 박스 */}
         <div
           style={{
             padding: '12px 14px',
@@ -1002,62 +1059,205 @@ export default function PdfExamUploader({
             background: '#f8fafc',
             border: '1px dashed #93c5fd',
             display: 'flex',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            flexWrap: 'wrap',
+            flexDirection: 'column',
             gap: '10px',
           }}
         >
-          <div>
-            <strong style={{ fontSize: '13px', color: '#1e3a8a', display: 'block' }}>
-              📄 통합 문제지 PDF 1개 업로드 (선택 — 문항별 시작 페이지 방식 사용 시)
-            </strong>
-            <span style={{ fontSize: '12px', color: '#64748b' }}>
-              {sharedPdfUrl
-                ? `업로드됨: ${sharedPdfName} (아래 각 문항에서 시작 페이지 번호만 입력하면 자동 이동됩니다)`
-                : '문항별로 PDF를 따로 자르지 않고 1개 통합 PDF로 올리실 경우 이곳에 첨부하세요.'}
-            </span>
-          </div>
-          <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
-            {sharedPdfUrl && (
-              <a
-                href={sharedPdfUrl}
-                target="_blank"
-                rel="noopener noreferrer"
-                style={{ fontSize: '12px', color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+          {/* 1) 대표 문제지 PDF (학생 뷰어·페이지 분리 기준) */}
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              flexWrap: 'wrap',
+              gap: '10px',
+            }}
+          >
+            <div>
+              <strong style={{ fontSize: '13px', color: '#1e3a8a', display: 'block' }}>
+                📄 대표 문제지 PDF 업로드 (통합 PDF 1개 또는 문제지 파일)
+              </strong>
+              <span style={{ fontSize: '12px', color: '#64748b' }}>
+                {sharedPdfUrl
+                  ? `업로드됨: ${sharedPdfName} (학생 시험지 표시 및 페이지 분리 기준 파일)`
+                  : '문항·제시문이 들어있는 대표 문제지 PDF를 먼저 올려주세요. 해설/문항카드가 별도 파일이면 아래에서 추가 첨부할 수 있습니다.'}
+              </span>
+            </div>
+            <div style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
+              {sharedPdfUrl && (
+                <a
+                  href={sharedPdfUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  style={{ fontSize: '12px', color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '4px' }}
+                >
+                  <ExternalLink size={13} /> 미리보기
+                </a>
+              )}
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '7px 12px',
+                  borderRadius: '8px',
+                  background: '#2563eb',
+                  color: '#ffffff',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: isUploadingSharedPdf ? 'wait' : 'pointer',
+                }}
               >
-                <ExternalLink size={13} /> 미리보기
-              </a>
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  style={{ display: 'none' }}
+                  disabled={isUploadingSharedPdf}
+                  onChange={handleUploadSharedPdf}
+                />
+                {isUploadingSharedPdf ? <Loader2 size={13} className="animate-spin" /> : <UploadCloud size={13} />}
+                {sharedPdfUrl ? '대표 PDF 교체' : '대표 PDF 선택'}
+              </label>
+            </div>
+          </div>
+
+          {/* 2) 추가 참고 PDF 다중 첨부 (문제지와 문항카드/해설/채점기준/예시답안이 별도 파일인 경우) */}
+          <div
+            style={{
+              paddingTop: '10px',
+              borderTop: '1px dashed #cbd5e1',
+              display: 'flex',
+              flexDirection: 'column',
+              gap: '8px',
+            }}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
+              <div>
+                <strong style={{ fontSize: '12.5px', color: '#334155', display: 'block' }}>
+                  📎 추가 PDF 첨부 — 문항카드 · 해설 · 채점기준 · 예시답안 (선택, 다중 선택 가능)
+                </strong>
+                <span style={{ fontSize: '11.5px', color: '#64748b' }}>
+                  인하대 등 문제지와 문항카드/해설이 별도 PDF로 나뉜 경우 함께 올리면 AI가 모든 파일을 교차 판독하여 통합 추출합니다.
+                </span>
+              </div>
+              <label
+                style={{
+                  display: 'inline-flex',
+                  alignItems: 'center',
+                  gap: '5px',
+                  padding: '6px 11px',
+                  borderRadius: '8px',
+                  background: '#ffffff',
+                  border: '1px solid #93c5fd',
+                  color: '#1d4ed8',
+                  fontSize: '12px',
+                  fontWeight: 700,
+                  cursor: isUploadingExtraPdfs ? 'wait' : 'pointer',
+                }}
+              >
+                <input
+                  type="file"
+                  accept=".pdf,application/pdf"
+                  multiple
+                  style={{ display: 'none' }}
+                  disabled={isUploadingExtraPdfs}
+                  onChange={handleUploadExtraPdfs}
+                />
+                {isUploadingExtraPdfs ? <Loader2 size={13} className="animate-spin" /> : <Plus size={13} />}
+                {isUploadingExtraPdfs ? '업로드 중...' : '추가 PDF 첨부'}
+              </label>
+            </div>
+
+            {extraPdfFiles.length > 0 && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+                {extraPdfFiles.map((file, idx) => (
+                  <div
+                    key={`${file.url}-${idx}`}
+                    style={{
+                      display: 'flex',
+                      alignItems: 'center',
+                      justifyContent: 'space-between',
+                      gap: '8px',
+                      flexWrap: 'wrap',
+                      padding: '6px 10px',
+                      borderRadius: '8px',
+                      background: '#ffffff',
+                      border: '1px solid #e2e8f0',
+                      fontSize: '12px',
+                    }}
+                  >
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', minWidth: 0 }}>
+                      <span
+                        style={{
+                          fontSize: '10.5px',
+                          fontWeight: 800,
+                          color: '#475569',
+                          background: '#f1f5f9',
+                          padding: '2px 6px',
+                          borderRadius: '999px',
+                          flexShrink: 0,
+                        }}
+                      >
+                        추가 #{idx + 1}
+                      </span>
+                      <FileText size={13} color="#2563eb" style={{ flexShrink: 0 }} />
+                      <span style={{ color: '#0f172a', fontWeight: 600, wordBreak: 'break-all' }}>{file.name}</span>
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexShrink: 0 }}>
+                      <a
+                        href={file.url}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        style={{ fontSize: '11.5px', color: '#2563eb', fontWeight: 700, display: 'inline-flex', alignItems: 'center', gap: '3px' }}
+                      >
+                        <ExternalLink size={12} /> 보기
+                      </a>
+                      <button
+                        type="button"
+                        onClick={() => handlePromoteExtraPdfToPrimary(idx)}
+                        style={{
+                          padding: '3px 8px',
+                          borderRadius: '6px',
+                          border: '1px solid #cbd5e1',
+                          background: '#f8fafc',
+                          color: '#334155',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                        }}
+                        title="이 파일을 대표 문제지 PDF(페이지 번호 및 분리 기준)로 교체합니다"
+                      >
+                        대표 문제지로 지정
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleRemoveExtraPdf(idx)}
+                        style={{
+                          padding: '3px 6px',
+                          borderRadius: '6px',
+                          border: '1px solid #fecaca',
+                          background: '#fef2f2',
+                          color: '#dc2626',
+                          fontSize: '11px',
+                          fontWeight: 700,
+                          cursor: 'pointer',
+                          display: 'inline-flex',
+                          alignItems: 'center',
+                        }}
+                        title="이 추가 PDF 제거"
+                      >
+                        <Trash2 size={12} />
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
             )}
-            <label
-              style={{
-                display: 'inline-flex',
-                alignItems: 'center',
-                gap: '5px',
-                padding: '7px 12px',
-                borderRadius: '8px',
-                background: '#2563eb',
-                color: '#ffffff',
-                fontSize: '12px',
-                fontWeight: 700,
-                cursor: isUploadingSharedPdf ? 'wait' : 'pointer',
-              }}
-            >
-              <input
-                type="file"
-                accept=".pdf,application/pdf"
-                style={{ display: 'none' }}
-                disabled={isUploadingSharedPdf}
-                onChange={handleUploadSharedPdf}
-              />
-              {isUploadingSharedPdf ? <Loader2 size={13} className="animate-spin" /> : <UploadCloud size={13} />}
-              {sharedPdfUrl ? '통합 PDF 교체' : '통합 PDF 선택'}
-            </label>
           </div>
         </div>
 
-        {/* ✨ 업로드된 통합 PDF AI 자동 분석 & 2단계 자동 채우기 패널 */}
-        {sharedPdfUrl && (
+        {/* ✨ 업로드된 통합 PDF (+ 추가 PDF) AI 자동 분석 & 2단계 자동 채우기 패널 */}
+        {(sharedPdfUrl || extraPdfFiles.length > 0) && (
           <div
             style={{
               padding: '14px 16px',
@@ -1070,11 +1270,26 @@ export default function PdfExamUploader({
             }}
           >
             <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', flexWrap: 'wrap', gap: '8px' }}>
-              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px', flexWrap: 'wrap' }}>
                 <Sparkles size={15} color="#16a34a" />
                 <strong style={{ fontSize: '13px', color: '#14532d' }}>
                   AI 자동 분석으로 2단계 문항·채점기준·예시답안 자동 채우기
                 </strong>
+                {(sharedPdfUrl ? 1 : 0) + extraPdfFiles.length > 1 && (
+                  <span
+                    style={{
+                      fontSize: '11px',
+                      fontWeight: 800,
+                      color: '#166534',
+                      background: '#dcfce7',
+                      border: '1px solid #86efac',
+                      padding: '2px 7px',
+                      borderRadius: '999px',
+                    }}
+                  >
+                    총 {(sharedPdfUrl ? 1 : 0) + extraPdfFiles.length}개 PDF 통합 분석
+                  </span>
+                )}
               </div>
               <div style={{ display: 'inline-flex', alignItems: 'center', gap: '6px' }}>
                 <span style={{ fontSize: '11.5px', fontWeight: 700, color: '#166534', display: 'inline-flex', alignItems: 'center', gap: '3px' }}>

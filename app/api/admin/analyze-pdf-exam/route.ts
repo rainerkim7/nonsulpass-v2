@@ -45,6 +45,8 @@ export async function POST(req: Request) {
     const body = await req.json()
     const {
       pdfUrl = '',
+      extraPdfUrls = [],
+      pdfNames = [],
       univId = '',
       univName = '',
       targetFaculty = '',
@@ -62,20 +64,68 @@ export async function POST(req: Request) {
       )
     }
 
-    if (!pdfUrl) {
+    // 대표 문제지 PDF(1번) + 추가 참고 PDF(2~N번: 문항카드·해설·채점기준·예시답안 등) URL 정규화 및 중복 제거
+    const normalizedExtras: string[] = Array.isArray(extraPdfUrls)
+      ? extraPdfUrls
+          .map((item: any) => (typeof item === 'string' ? item : item?.url || ''))
+          .map((u: string) => u.trim())
+          .filter(Boolean)
+      : []
+
+    const allPdfUrls: string[] = []
+    const seenUrls = new Set<string>()
+    for (const rawUrl of [typeof pdfUrl === 'string' ? pdfUrl.trim() : '', ...normalizedExtras]) {
+      if (!rawUrl) continue
+      const dedupKey = rawUrl.split('#')[0]
+      if (seenUrls.has(dedupKey)) continue
+      seenUrls.add(dedupKey)
+      allPdfUrls.push(rawUrl)
+    }
+
+    if (allPdfUrls.length === 0) {
       return NextResponse.json(
         { success: false, error: '분석할 PDF URL이 없습니다. 먼저 통합 문제지 PDF를 업로드해 주세요.' },
         { status: 400 }
       )
     }
 
-    const pdfBase64 = await loadPdfAsBase64(pdfUrl)
-    if (!pdfBase64) {
-      return NextResponse.json(
-        { success: false, error: '업로드된 PDF 파일을 읽을 수 없습니다.' },
-        { status: 400 }
-      )
+    // 모든 첨부 PDF를 순서대로 base64로 로드하여 멀티모달 첨부 배열 구성
+    const inlineAttachments: Array<{ mimeType: string; data: string }> = []
+    for (let i = 0; i < allPdfUrls.length; i++) {
+      const base64 = await loadPdfAsBase64(allPdfUrls[i])
+      if (!base64) {
+        return NextResponse.json(
+          { success: false, error: `업로드된 ${i + 1}번째 PDF 파일을 읽을 수 없습니다.` },
+          { status: 400 }
+        )
+      }
+      inlineAttachments.push({ mimeType: 'application/pdf', data: base64 })
     }
+
+    const isMultiPdf = inlineAttachments.length > 1
+    const safePdfNames: string[] = Array.isArray(pdfNames)
+      ? pdfNames.map((n: any) => (typeof n === 'string' ? n.trim() : ''))
+      : []
+    const pdfInventoryBlock = isMultiPdf
+      ? `\n[📎 첨부된 다중 PDF 구성 (총 ${inlineAttachments.length}개 파일)]:\n${allPdfUrls
+          .map((_, idx) => {
+            const nameLabel = safePdfNames[idx] ? ` (${safePdfNames[idx]})` : ''
+            const roleLabel =
+              idx === 0
+                ? '대표 문제지 PDF — 문제·제시문 및 물리적 페이지 번호 기준'
+                : '추가 참고 PDF — 문항카드·해설·채점기준·예시답안 교차 참조용'
+            return `- PDF #${idx + 1}${nameLabel}: ${roleLabel}`
+          })
+          .join('\n')}\n`
+      : ''
+
+    const multiPdfRuleBlock = isMultiPdf
+      ? `\n0. **다중 PDF 통합 교차 판독 규칙 (총 ${inlineAttachments.length}개 PDF 첨부됨)**:
+   - 본 요청에는 문제지와 문항카드/해설/채점기준/예시답안이 분리된 여러 개의 PDF가 함께 첨부되어 있습니다.
+   - **반드시 모든 첨부 PDF의 내용을 교차 참조하여 하나의 완성된 시험 데이터로 통합**하십시오.
+   - **페이지 번호 기준**: problemSectionStartPage, problemSectionEndPage, 그리고 각 문항의 questionPdfStartPage는 반드시 **1번 PDF(대표 문제지 PDF)**의 물리적 페이지 번호(1부터 시작)를 기준으로 산출하십시오. (2번 이후 문항카드/해설 PDF의 페이지 번호를 적지 마십시오.)
+   - **채점기준·배점·예시답안 통합**: 2번~${inlineAttachments.length}번 PDF에 수록된 출제 의도, 문항별 배점(maxScore), 등급표(gradeScale), 분량·감점 규정, 세부 채점기준(rawRubricText), 공식 예시답안(modelAnswer)을 1번 PDF의 각 문항에 정확히 매칭하여 누락 없이 통합하십시오.`
+      : ''
 
     const cleanInstruction = typeof customInstruction === 'string' ? customInstruction.trim() : ''
     const instructionBlock = cleanInstruction
@@ -135,7 +185,7 @@ export async function POST(req: Request) {
       ? `당신은 대한민국 대입 논술 입학처 보고서 및 문제지 분석 전문가입니다.
 첨부된 PDF 문서를 정밀하게 판독하여, 논술패스 "PDF 원문 간편 등록" 입력폼을 채우기 위한 순수 JSON 데이터만 반환하십시오.
 
-【핵심 원칙】
+【핵심 원칙】${multiPdfRuleBlock}
 1. **제시문 본문 추출 금지**: 문제지와 제시문은 PDF 원문 뷰어로 학생에게 그대로 제공되므로, 제시문 전문을 JSON에 적지 마십시오.
 2. **목표 계열 / 지시사항 정확 선별**: PDF 안에 여러 계열·회차(예: 인문 T1, 사회 T2, 인문 T3, 자연 T4 등)가 함께 들어있는 경우, 반드시 요청된 목표 계열("${targetFaculty}") 및 관리자 특별 지시사항에 해당하는 **단일 시험 세트(보통 2~3문항)**만 선별하여 추출하십시오.
 3. **대학 고유 배점·등급 체계 원형 보존**:
@@ -183,9 +233,9 @@ export async function POST(req: Request) {
 }`
 
     const userPrompt = `[대상 대학]: ${univName || univId}
-[선택된 목표 계열]: ${targetFaculty || '인문계열'}${instructionBlock}
+[선택된 목표 계열]: ${targetFaculty || '인문계열'}${pdfInventoryBlock}${instructionBlock}
 
-첨부된 PDF를 판독하여 위 JSON 형식에 맞춰 요청된 모든 항목을 정확히 추출해 주세요.`
+첨부된 PDF${isMultiPdf ? ` ${inlineAttachments.length}개 전체` : ''}를 정밀하게 판독·통합하여 위 JSON 형식에 맞춰 요청된 모든 항목을 정확히 추출해 주세요.`
 
     const { text: rawText, modelUsed } = await callUnifiedAi({
       model: typeof model === 'string' && model.trim() ? model.trim() : 'gemini-3.1-pro-preview',
@@ -195,7 +245,7 @@ export async function POST(req: Request) {
       maxOutputTokens: includeTrends || includeScoring ? 65536 : 32768,
       jsonMode: true,
       signal: req.signal,
-      inlineAttachments: [{ mimeType: 'application/pdf', data: pdfBase64 }],
+      inlineAttachments,
     })
 
     let cleanJson = rawText.trim()
