@@ -67,9 +67,31 @@ export default function PdfExamUploader({
   const [year, setYear] = useState<string>('2026학년도')
   const [examType, setExamType] = useState<'기출문제' | '모의논술' | '예상문제'>('기출문제')
   const [targetFaculty, setTargetFaculty] = useState<string>(defaultTracks[0] || '인문계열 (공통)')
+  // 1-1. 모집 계열(트랙) 동적 확장 상태 (DB 기존 등록 계열 / 관리자가 수작업 추가한 계열 / 목록에서 삭제한 계열)
+  const [dbTracks, setDbTracks] = useState<string[]>([])
+  const [customTracks, setCustomTracks] = useState<string[]>([])
+  const [removedTracks, setRemovedTracks] = useState<string[]>([])
+  const [isEditingFaculty, setIsEditingFaculty] = useState<boolean>(false)
+  const [facultyDraftInput, setFacultyDraftInput] = useState<string>('')
   const [title, setTitle] = useState<string>('')
   const [totalTime, setTotalTime] = useState<number>(100)
   const [summary, setSummary] = useState<string>('')
+
+  // DB 등록 계열 → 수작업 추가 계열 → 기본 프리셋 순으로 병합하고, 사용자가 삭제한 항목(프리셋 포함)은 제외
+  const trackOptions = React.useMemo(() => {
+    const removedSet = new Set(removedTracks)
+    const merged = [
+      ...dbTracks.filter((v) => !removedSet.has(v)),
+      ...customTracks.filter((v) => !removedSet.has(v)),
+      ...defaultTracks.filter((v) => !removedSet.has(v)),
+      ...(targetFaculty.trim() && !removedSet.has(targetFaculty.trim()) ? [targetFaculty.trim()] : []),
+    ]
+    const unique = Array.from(new Set(merged.map((v) => v.trim()).filter(Boolean)))
+    return unique.length > 0 ? unique : ['인문계열 (공통)']
+  }, [defaultTracks, dbTracks, customTracks, removedTracks, targetFaculty])
+
+  // 기본 프리셋 포함 어떤 항목이든 목록에 2개 이상 남아 있으면 삭제 가능 (최소 1개 유지)
+  const canDeleteCurrentFaculty = Boolean(targetFaculty.trim() && trackOptions.length > 1)
 
   // 2. 통합 문제지 PDF(선택) — 모든 문항이 1개 PDF에 들어있고 시작 페이지만 지정할 때 사용
   const [sharedPdfUrl, setSharedPdfUrl] = useState<string>('')
@@ -79,8 +101,36 @@ export default function PdfExamUploader({
   const [extraPdfFiles, setExtraPdfFiles] = useState<Array<{ url: string; name: string }>>([])
   const [isUploadingExtraPdfs, setIsUploadingExtraPdfs] = useState<boolean>(false)
 
-  // 2-1. 업로드된 PDF 멀티모달 AI 자동 분석 상태
+  // 2-1. 업로드된 PDF 멀티모달 AI 자동 분석 상태 (선택한 모델은 localStorage에 기억해 페이지 이동·리셋 후에도 유지)
+  const AI_MODEL_STORAGE_KEY = 'nonsulpass_pdf_analyzer_model'
+  const ALLOWED_AI_MODELS = [
+    'gemini-3.1-pro-preview',
+    'gemini-4-hydrogen',
+    'gemini-3.8-flash',
+    'gemini-4-argon',
+  ]
   const [selectedAiModel, setSelectedAiModel] = useState<string>('gemini-3.1-pro-preview')
+
+  // 마운트 시 마지막으로 선택한 AI 분석 모델 복원 (SSR 하이드레이션 안전)
+  React.useEffect(() => {
+    if (typeof window === 'undefined') return
+    try {
+      const saved = localStorage.getItem(AI_MODEL_STORAGE_KEY)
+      if (saved && ALLOWED_AI_MODELS.includes(saved)) {
+        setSelectedAiModel(saved)
+      }
+    } catch {}
+  }, [])
+
+  // AI 분석 모델 변경 시 상태 및 localStorage 동시 반영
+  const handleChangeAiModel = (nextModel: string) => {
+    setSelectedAiModel(nextModel)
+    if (typeof window !== 'undefined') {
+      try {
+        localStorage.setItem(AI_MODEL_STORAGE_KEY, nextModel)
+      } catch {}
+    }
+  }
   const [aiInstruction, setAiInstruction] = useState<string>('')
   const [isAnalyzingPdf, setIsAnalyzingPdf] = useState<boolean>(false)
   // 2-1-B. AI 추출 대상 선택 (기본 목적: 1·2단계 문항·채점기준·예시답안만 기본 체크)
@@ -108,12 +158,116 @@ export default function PdfExamUploader({
   const [uploadingKey, setUploadingKey] = useState<string | null>(null)
   const [isSaving, setIsSaving] = useState<boolean>(false)
 
-  // 대학 변경 시 계열 기본값 동기화 (수정 모드 로드 중에는 기존 시험의 계열 유지)
+  // 대학별 숨김(삭제) 처리한 계열 목록을 브라우저에 기억해 새로고침 후에도 유지
+  const hiddenTracksStorageKey = `nonsulpass_hidden_tracks_${selectedUniv}`
+
+  // 대학 변경 시 계열 기본값 동기화 및 DB 기존 등록 계열 목록 자동 로드
   React.useEffect(() => {
-    if (editExamId) return
-    const tracks = getUniversityTracks(selectedUniv)
-    setTargetFaculty(tracks[0] || '인문계열 (공통)')
-  }, [selectedUniv, editExamId])
+    setIsEditingFaculty(false)
+    setFacultyDraftInput('')
+    setDbTracks([])
+    setCustomTracks([])
+
+    let initialRemoved: string[] = []
+    if (typeof window !== 'undefined') {
+      try {
+        const raw = localStorage.getItem(hiddenTracksStorageKey)
+        const parsed = raw ? JSON.parse(raw) : []
+        if (Array.isArray(parsed)) {
+          initialRemoved = parsed.map((v) => String(v || '').trim()).filter(Boolean)
+        }
+      } catch {}
+    }
+    setRemovedTracks(initialRemoved)
+
+    const removedSet = new Set(initialRemoved)
+    const visibleDefaults = getUniversityTracks(selectedUniv).filter((t) => !removedSet.has(t))
+
+    if (!editExamId) {
+      setTargetFaculty(visibleDefaults[0] || '인문계열 (공통)')
+    }
+
+    // 해당 대학에 이미 DB 등록된 기출시험의 target_faculty를 불러와 선택 목록 최상단에 배치
+    let cancelled = false
+    fetch(`/api/admin/exams?univ_id=${encodeURIComponent(selectedUniv)}`, { cache: 'no-store' })
+      .then((res) => res.json())
+      .then((result) => {
+        if (cancelled || !result?.success || !Array.isArray(result.exams)) return
+        const fetchedDbTracks = Array.from(
+          new Set(
+            result.exams
+              .map((ex: any) => String(ex?.target_faculty || '').trim())
+              .filter(Boolean)
+          )
+        ) as string[]
+        if (fetchedDbTracks.length > 0) {
+          setDbTracks(fetchedDbTracks)
+          const visibleDbTracks = fetchedDbTracks.filter((t) => !removedSet.has(t))
+          if (!editExamId && visibleDbTracks.length > 0) {
+            setTargetFaculty(visibleDbTracks[0])
+          }
+        }
+      })
+      .catch(() => {
+        // 기존 등록 목록 조회 실패 시 기본 프리셋만 그대로 사용
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [selectedUniv, editExamId, hiddenTracksStorageKey])
+
+  // 수작업으로 입력·수정한 모집 계열(트랙)을 목록에 반영 및 선택 적용
+  const handleApplyCustomFaculty = () => {
+    const trimmed = facultyDraftInput.trim()
+    if (!trimmed) {
+      showNotice('error', '모집 계열(트랙) 명칭을 입력해 주세요.')
+      return
+    }
+    setRemovedTracks((prev) => {
+      const next = prev.filter((item) => item !== trimmed)
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(hiddenTracksStorageKey, JSON.stringify(next))
+        } catch {}
+      }
+      return next
+    })
+    setCustomTracks((prev) => (prev.includes(trimmed) ? prev : [...prev, trimmed]))
+    setTargetFaculty(trimmed)
+    setIsEditingFaculty(false)
+    setFacultyDraftInput('')
+  }
+
+  // 잘못 입력하거나 불필요한 모집 계열(기본 프리셋 포함)을 선택 목록에서 삭제
+  const handleDeleteCurrentFaculty = () => {
+    const current = targetFaculty.trim()
+    if (!current || trackOptions.length <= 1) return
+
+    const existsInDb = dbTracks.includes(current)
+    setCustomTracks((prev) => prev.filter((item) => item !== current))
+    setRemovedTracks((prev) => {
+      const next = prev.includes(current) ? prev : [...prev, current]
+      if (typeof window !== 'undefined') {
+        try {
+          localStorage.setItem(hiddenTracksStorageKey, JSON.stringify(next))
+        } catch {}
+      }
+      return next
+    })
+
+    const fallback = trackOptions.find((item) => item !== current) || '인문계열 (공통)'
+    setTargetFaculty(fallback)
+
+    if (existsInDb) {
+      showNotice(
+        'success',
+        `"${current}" 계열을 목록에서 제거했습니다. 이미 DB에 저장된 시험에 해당 계열명이 남아 있다면 해당 시험을 수정해 계열을 변경해 주세요.`
+      )
+    } else {
+      showNotice('success', `"${current}" 계열을 목록에서 삭제했습니다.`)
+    }
+  }
 
   // ✏️ 수정 모드: editExamId가 전달되면 Supabase DB에서 기존 시험 데이터를 자동 로드해 폼에 채움
   React.useEffect(() => {
@@ -1004,16 +1158,126 @@ export default function PdfExamUploader({
             </select>
           </div>
           <div>
-            <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>모집 계열(트랙)</label>
-            <select
-              className="admin-input"
-              value={targetFaculty}
-              onChange={(e) => setTargetFaculty(e.target.value)}
-            >
-              {defaultTracks.map((tr) => (
-                <option key={tr} value={tr}>{tr}</option>
-              ))}
-            </select>
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: '4px', gap: '6px' }}>
+              <label style={{ fontSize: '12px', fontWeight: 700, color: '#334155', margin: 0 }}>모집 계열(트랙)</label>
+              {!isEditingFaculty ? (
+                <div style={{ display: 'inline-flex', alignItems: 'center', gap: '8px' }}>
+                  {canDeleteCurrentFaculty && (
+                    <button
+                      type="button"
+                      onClick={handleDeleteCurrentFaculty}
+                      style={{
+                        background: 'none',
+                        border: 'none',
+                        padding: 0,
+                        fontSize: '11px',
+                        fontWeight: 700,
+                        color: '#dc2626',
+                        cursor: 'pointer',
+                      }}
+                      title="현재 선택된 커스텀 모집 계열을 목록에서 삭제합니다"
+                    >
+                      삭제
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFacultyDraftInput(targetFaculty)
+                      setIsEditingFaculty(true)
+                    }}
+                    style={{
+                      background: 'none',
+                      border: 'none',
+                      padding: 0,
+                      fontSize: '11px',
+                      fontWeight: 700,
+                      color: '#2563eb',
+                      cursor: 'pointer',
+                    }}
+                    title="현재 계열명을 수정하거나 새로운 모집 계열을 직접 추가합니다"
+                  >
+                    + 직접 입력·수정
+                  </button>
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setIsEditingFaculty(false)
+                    setFacultyDraftInput('')
+                  }}
+                  style={{
+                    background: 'none',
+                    border: 'none',
+                    padding: 0,
+                    fontSize: '11px',
+                    fontWeight: 700,
+                    color: '#64748b',
+                    cursor: 'pointer',
+                  }}
+                >
+                  목록에서 선택
+                </button>
+              )}
+            </div>
+            {isEditingFaculty ? (
+              <div style={{ display: 'flex', alignItems: 'center', gap: '6px' }}>
+                <input
+                  className="admin-input"
+                  value={facultyDraftInput}
+                  onChange={(e) => setFacultyDraftInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault()
+                      handleApplyCustomFaculty()
+                    } else if (e.key === 'Escape') {
+                      setIsEditingFaculty(false)
+                      setFacultyDraftInput('')
+                    }
+                  }}
+                  placeholder="예: 인문사회계열 (오전)"
+                  autoFocus
+                  style={{ flex: 1, minWidth: 0 }}
+                />
+                <button
+                  type="button"
+                  onClick={handleApplyCustomFaculty}
+                  style={{
+                    padding: '8px 10px',
+                    borderRadius: '8px',
+                    background: '#2563eb',
+                    color: '#ffffff',
+                    border: 'none',
+                    fontSize: '12px',
+                    fontWeight: 700,
+                    cursor: 'pointer',
+                    whiteSpace: 'nowrap',
+                    flexShrink: 0,
+                  }}
+                >
+                  적용
+                </button>
+              </div>
+            ) : (
+              <select
+                className="admin-input"
+                value={targetFaculty}
+                onChange={(e) => {
+                  if (e.target.value === '__CUSTOM_FACULTY__') {
+                    setFacultyDraftInput('')
+                    setIsEditingFaculty(true)
+                    return
+                  }
+                  setTargetFaculty(e.target.value)
+                }}
+              >
+                {trackOptions.map((tr) => (
+                  <option key={tr} value={tr}>{tr}</option>
+                ))}
+                <option value="__CUSTOM_FACULTY__">+ 새 모집 계열 직접 입력...</option>
+              </select>
+            )}
           </div>
           <div>
             <label style={{ display: 'block', fontSize: '12px', fontWeight: 700, color: '#334155', marginBottom: '4px' }}>시험 시간 (분)</label>
@@ -1297,7 +1561,7 @@ export default function PdfExamUploader({
                 </span>
                 <select
                   value={selectedAiModel}
-                  onChange={(e) => setSelectedAiModel(e.target.value)}
+                  onChange={(e) => handleChangeAiModel(e.target.value)}
                   disabled={isAnalyzingPdf}
                   style={{
                     padding: '4px 8px',

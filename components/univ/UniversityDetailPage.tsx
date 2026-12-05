@@ -65,27 +65,40 @@ export default function UniversityDetailPage({
   const [scoringRules, setScoringRules] = useState<ScoringRuleItem[]>([])
   const [rubrics, setRubrics] = useState<RubricItem[]>([])
 
-  // 동적 계열 목록 추출: 실제 출제 문제지(시험 트랙) 기준 표준 프리셋 최우선 적용
+  // 동적 계열 목록 추출: 실제 DB에 등록된 시험이 있으면 해당 시험들의 target_faculty만 탭으로 구성 (잘못된 기본 프리셋 빈 탭 방지)
   const availableFaculties = useMemo(() => {
-    // 1) 등록된 서울 주요 대학 표준 출제 트랙 프리셋이 있는 경우 최우선 적용 (단일형 vs 분리형)
-    if (UNIVERSITY_EXAM_TRACKS[univId]) {
-      return UNIVERSITY_EXAM_TRACKS[univId]
-    }
-    // 2) 프리셋이 등록되지 않은 신규 대학의 경우 수집된 데이터 기반 동적 추출
-    const list: string[] = []
+    const presetList = UNIVERSITY_EXAM_TRACKS[univId] ? [...UNIVERSITY_EXAM_TRACKS[univId]] : []
+    const examFaculties: string[] = []
     exams.forEach((e: any) => {
-      const fac = e.targetFaculty || e.target_faculty
-      if (fac && !list.includes(fac)) {
-        list.push(fac)
+      const fac = String(e.targetFaculty || e.target_faculty || '').trim()
+      if (fac && !examFaculties.includes(fac)) {
+        examFaculties.push(fac)
       }
     })
+
+    // 1) 실제 DB에 등록된 시험 계열이 1개 이상이면, 프리셋 순서만 참고해 정렬한 실제 등록 계열만 노출
+    if (examFaculties.length > 0) {
+      return [...examFaculties].sort((a, b) => {
+        const ia = presetList.indexOf(a)
+        const ib = presetList.indexOf(b)
+        if (ia !== -1 && ib !== -1) return ia - ib
+        if (ia !== -1) return -1
+        if (ib !== -1) return 1
+        return 0
+      })
+    }
+
+    // 2) 등록된 시험이 아직 0건일 때만 출제경향 또는 기본 프리셋을 fallback으로 사용
+    const trendFaculties: string[] = []
     trends.forEach((t: any) => {
-      const fac = t.passageStructure?.faculty || t.faculty
-      if (fac && !list.includes(fac)) {
-        list.push(fac)
+      const fac = String(t.passageStructure?.faculty || t.faculty || '').trim()
+      if (fac && !trendFaculties.includes(fac)) {
+        trendFaculties.push(fac)
       }
     })
-    return list.length > 0 ? Array.from(new Set(list)) : ['인문계열 (공통)']
+    if (trendFaculties.length > 0) return trendFaculties
+    if (presetList.length > 0) return presetList
+    return ['인문계열 (공통)']
   }, [univId, exams, trends])
 
   // 대학별 마지막 선택 모집 계열을 localStorage에 기억하여 답안 작성 페이지 왕복 시에도 선택 상태 유지
@@ -239,15 +252,15 @@ export default function UniversityDetailPage({
       <header className="univ-detail-nav">
         <Brand onHome={onBack} />
         <div className="flex items-center gap-3">
-          {/* 관리자(admin) 계정으로 로그인한 경우에만 관리자 콘솔 이동 버튼 노출 */}
+          {/* 관리자(admin) 계정으로 로그인한 경우에만 관리자 센터 이동 버튼 노출 */}
           {isAdmin && (
             <Link
               href={`/admin?univ=${univId}`}
               className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-lg transition"
-              title={`${overview.university} 관리자 콘솔로 이동`}
+              title={`${overview.university} 관리자 센터로 이동`}
             >
               <Sliders className="w-3.5 h-3.5" />
-              관리자 콘솔
+              관리자 센터
             </Link>
           )}
           <button type="button" className="univ-back-btn" onClick={onBack}>

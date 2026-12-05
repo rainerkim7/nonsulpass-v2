@@ -1211,13 +1211,13 @@ export default function ExamWorkspace({
               </button>
             </div>
 
-            {/* 최우측 그룹: 모범 답안 & 답안 복사 & 지우기 */}
+            {/* 최우측 그룹: 예시 답안 & 답안 복사 & 지우기 */}
             <div className="editor-actions" style={{ display: 'flex', alignItems: 'center', gap: '8px' }}>
               <button
                 type="button"
                 className="editor-btn-secondary"
                 onClick={() => setShowModelModal(true)}
-                title={`${currentQ.label} 공식 모범 답안 보기`}
+                title={`${currentQ.label} 공식 예시 답안 보기`}
                 style={{
                   display: 'inline-flex',
                   alignItems: 'center',
@@ -1225,7 +1225,7 @@ export default function ExamWorkspace({
                 }}
               >
                 <BookOpen size={14} />
-                <span>모범 답안</span>
+                <span>예시 답안</span>
               </button>
               <button
                 type="button"

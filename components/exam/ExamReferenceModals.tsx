@@ -65,10 +65,10 @@ export function ModelAnswerModal({
             className="model-footer-btn-copy"
             onClick={() => {
               navigator.clipboard.writeText(currentQ.modelAnswer)
-              alert('모범답안이 클립보드에 복사되었습니다.')
+              alert('예시답안이 클립보드에 복사되었습니다.')
             }}
           >
-            <Copy size={13} /> 모범답안 복사
+            <Copy size={13} /> 예시답안 복사
           </button>
           <button
             type="button"
@@ -76,7 +76,7 @@ export function ModelAnswerModal({
             onClick={() => {
               if (
                 currentAnswer.trim() &&
-                !confirm('작성 중인 답안이 모범답안으로 대체됩니다. 계속하시겠습니까?')
+                !confirm('작성 중인 답안이 예시답안으로 대체됩니다. 계속하시겠습니까?')
               ) {
                 return
               }

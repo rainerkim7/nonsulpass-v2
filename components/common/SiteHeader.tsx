@@ -151,14 +151,14 @@ export default function SiteHeader() {
       <div className="home-top-actions">
         {isAuthenticated ? (
           <>
-            {/* 관리자 콘솔 바로가기 (admin 전용) */}
+            {/* 관리자 센터 바로가기 (admin 전용) */}
             {isAdmin && (
               <Link
                 href="/admin"
                 className="flex items-center gap-1.5 px-3 py-1.5 text-xs font-semibold text-indigo-400 bg-indigo-500/10 hover:bg-indigo-500/20 border border-indigo-500/30 rounded-lg transition"
               >
                 <Sliders className="w-3.5 h-3.5" />
-                관리자 콘솔
+                관리자 센터
               </Link>
             )}
 
