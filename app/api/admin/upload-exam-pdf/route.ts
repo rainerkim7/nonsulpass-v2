@@ -15,6 +15,56 @@ const BUCKET_NAME = 'exam-assets'
 
 export async function POST(req: NextRequest) {
   try {
+    const contentType = req.headers.get('content-type') || ''
+
+    // 0. 대용량 PDF(4.5MB 초과) Vercel 제한 우회용: Supabase Storage Signed Upload URL 발급
+    if (contentType.includes('application/json')) {
+      const body = await req.json()
+      const fileName = String(body?.fileName || '').trim()
+      const rawUnivId = String(body?.univId || 'common')
+      const safeUnivFolder = rawUnivId.replace(/[^a-zA-Z0-9_-]/g, '') || 'common'
+
+      if (!fileName) {
+        return NextResponse.json({ error: '파일명이 필요합니다.' }, { status: 400 })
+      }
+      const ext = path.extname(fileName).toLowerCase()
+      if (ext !== '.pdf') {
+        return NextResponse.json(
+          { error: 'PDF 형식(.pdf)의 파일만 업로드할 수 있습니다.' },
+          { status: 400 }
+        )
+      }
+
+      const asciiBase = path
+        .basename(fileName, ext)
+        .replace(/[^a-zA-Z0-9_-]/g, '')
+        .slice(0, 32)
+      const storageFileName = `exam_${Date.now()}_${asciiBase || Math.random().toString(36).slice(2, 8)}${ext}`
+      const storagePath = `pdf/${safeUnivFolder}/${storageFileName}`
+
+      const { data: signedData, error: signedErr } = await supabase.storage
+        .from(BUCKET_NAME)
+        .createSignedUploadUrl(storagePath)
+
+      if (signedErr || !signedData?.signedUrl) {
+        return NextResponse.json(
+          { error: signedErr?.message || '업로드 서명 URL 발급에 실패했습니다.' },
+          { status: 500 }
+        )
+      }
+
+      const { data: publicUrlData } = supabase.storage
+        .from(BUCKET_NAME)
+        .getPublicUrl(storagePath)
+
+      return NextResponse.json({
+        success: true,
+        signedUrl: signedData.signedUrl,
+        url: publicUrlData.publicUrl,
+        storagePath,
+      })
+    }
+
     const formData = await req.formData()
     const file = formData.get('file') as File | null
     const rawUnivId = (formData.get('univId') as string) || 'common'

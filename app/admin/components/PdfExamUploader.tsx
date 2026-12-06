@@ -472,8 +472,37 @@ export default function PdfExamUploader({
     }
   }
 
-  // 공용 PDF 업로드 헬퍼 (Supabase Storage exam-assets 버킷 저장)
+  // 공용 PDF 업로드 헬퍼 (1순위: Supabase Signed URL 직접 업로드로 Vercel 4.5MB 제한 우회 / 2순위: 기존 FormData 폴백)
   const uploadPdfFile = async (file: File): Promise<{ url: string; name: string }> => {
+    // 1) 서명된 업로드 URL 발급 요청 (JSON < 1KB)
+    const signRes = await fetch('/api/admin/upload-exam-pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'create-signed-url',
+        fileName: file.name,
+        univId: selectedUniv || 'common',
+      }),
+    })
+
+    if (signRes.ok) {
+      const signData = await signRes.json().catch(() => null)
+      if (signData?.success && signData?.signedUrl && signData?.url) {
+        // 브라우저에서 Supabase Storage로 직접 PUT 업로드 (Vercel 서버 경유 안 함)
+        const putRes = await fetch(signData.signedUrl, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/pdf' },
+          body: file,
+        })
+        if (putRes.ok) {
+          return { url: signData.url, name: file.name }
+        }
+        const putErrText = await putRes.text().catch(() => '')
+        throw new Error(`스토리지 직접 업로드 실패 (${putRes.status}): ${putErrText || '권한 또는 용량 오류'}`)
+      }
+    }
+
+    // 2) Signed URL 발급이 지원되지 않는 환경일 경우 기존 FormData API 폴백
     const formData = new FormData()
     formData.append('file', file)
     formData.append('univId', selectedUniv || 'common')
@@ -482,9 +511,19 @@ export default function PdfExamUploader({
       method: 'POST',
       body: formData,
     })
-    const result = await res.json()
-    if (!res.ok || !result.success || !result.url) {
-      throw new Error(result.error || 'PDF 업로드에 실패했습니다.')
+    const rawText = await res.text()
+    let result: any = null
+    try {
+      result = JSON.parse(rawText)
+    } catch {
+      throw new Error(
+        res.status === 413
+          ? 'PDF 파일 크기가 서버 업로드 한도(4.5MB)를 초과했습니다.'
+          : `PDF 업로드 실패 (HTTP ${res.status}): ${rawText.slice(0, 120)}`
+      )
+    }
+    if (!res.ok || !result?.success || !result?.url) {
+      throw new Error(result?.error || 'PDF 업로드에 실패했습니다.')
     }
     return { url: result.url, name: file.name }
   }
