@@ -195,13 +195,38 @@ export default function UniversityDetailPage({
     }
   }, [univId])
 
-  // 선택된 계열에 해당하는 시험 목록 필터링
+  // 계열 문자열 정밀 매칭 헬퍼 ("인문계열 I"이 "인문계열 II"에 오매칭되는 부분 문자열 버그 방지)
+  const matchesFaculty = (rawValue: string | undefined | null, selectedTab: string): boolean => {
+    const target = String(selectedTab || '').trim().replace(/\s+/g, ' ')
+    const raw = String(rawValue || '').trim().replace(/\s+/g, ' ')
+    if (!target || !raw) return true
+    if (raw === target) return true
+
+    // "[계열명] ..." 형식 접두어가 있는 경우 대괄호 내부 계열명과 정확 일치 비교
+    const bracketMatch = raw.match(/^\[([^\]]+)\]/)
+    if (bracketMatch) {
+      return bracketMatch[1].trim().replace(/\s+/g, ' ') === target
+    }
+
+    // "인문계열 II 문제 1"처럼 뒤에 문항명이 붙는 경우, 매칭 끝 바로 뒤에 I/V/X/숫자/영문이 이어지지 않는 경계만 허용
+    const idx = raw.indexOf(target)
+    if (idx !== -1) {
+      const nextChar = raw.charAt(idx + target.length)
+      if (!nextChar || !/[A-Za-z0-9ⅠⅡⅢⅣⅤ]/.test(nextChar)) {
+        return true
+      }
+    }
+    return false
+  }
+
+  // 선택된 계열에 해당하는 시험 목록 필터링 (정확 일치 기준 — 인문계열 I / II 혼선 원천 차단)
   const facultyExams = useMemo(() => {
     if (availableFaculties.length <= 1 || !selectedFacultyTab) return exams
+    const selectedNorm = selectedFacultyTab.trim().replace(/\s+/g, ' ')
     return exams.filter((item: any) => {
-      const fac = item.targetFaculty || item.target_faculty
+      const fac = String(item.targetFaculty || item.target_faculty || '').trim().replace(/\s+/g, ' ')
       if (!fac) return true
-      return fac === selectedFacultyTab || fac.includes(selectedFacultyTab) || selectedFacultyTab.includes(fac)
+      return fac === selectedNorm
     })
   }, [exams, selectedFacultyTab, availableFaculties.length])
 
@@ -219,7 +244,7 @@ export default function UniversityDetailPage({
     const matched = trends.filter((t: any) => {
       const fac = t.passageStructure?.faculty || t.faculty
       if (!fac) return true
-      return fac === selectedFacultyTab || fac.includes(selectedFacultyTab) || selectedFacultyTab.includes(fac)
+      return matchesFaculty(fac, selectedFacultyTab)
     })
     return matched.length > 0 ? matched : trends
   }, [trends, selectedFacultyTab, availableFaculties.length])
@@ -228,7 +253,7 @@ export default function UniversityDetailPage({
   const displayedRules = useMemo(() => {
     if (!selectedFacultyTab || availableFaculties.length <= 1) return scoringRules
     const matched = scoringRules.filter((r: any) => {
-      return !r.faculty || r.faculty.includes(selectedFacultyTab) || selectedFacultyTab.includes(r.faculty)
+      return !r.faculty || matchesFaculty(r.faculty, selectedFacultyTab)
     })
     return matched.length > 0 ? matched : scoringRules
   }, [scoringRules, selectedFacultyTab, availableFaculties.length])
@@ -239,7 +264,7 @@ export default function UniversityDetailPage({
     const matched = rubrics.filter((rub: any) => {
       if (!rub.category) return true
       if (rub.category.includes('[') && rub.category.includes(']')) {
-        return rub.category.includes(selectedFacultyTab)
+        return matchesFaculty(rub.category, selectedFacultyTab)
       }
       return true
     })
