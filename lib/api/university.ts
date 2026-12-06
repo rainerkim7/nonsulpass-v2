@@ -149,23 +149,31 @@ export async function getUniversityExams(univId: string): Promise<ExamItem[]> {
       .select('*')
       .eq('univ_id', univId)
       .order('year', { ascending: false })
+      .order('title', { ascending: true })
 
     if (error || !data || data.length === 0) {
       return []
     }
 
-    return data.map((d: any) => ({
-      id: d.id,
-      univId: d.univ_id,
-      year: String(d.year),
-      title: d.title,
-      type: d.type,
-      targetFaculty: d.target_faculty,
-      totalTime: d.total_time,
-      totalLength: d.total_length,
-      level: d.level,
-      summary: d.summary,
-    }))
+    // 1차: 학년도(year) 내림차순, 2차: 시험명(title) 한글·숫자 자연 오름차순 (예: T1 → T2 → T3 → T10)
+    return data
+      .map((d: any) => ({
+        id: d.id,
+        univId: d.univ_id,
+        year: String(d.year),
+        title: d.title,
+        type: d.type,
+        targetFaculty: d.target_faculty,
+        totalTime: d.total_time,
+        totalLength: d.total_length,
+        level: d.level,
+        summary: d.summary,
+      }))
+      .sort((a, b) => {
+        const yearCmp = b.year.localeCompare(a.year, 'ko-KR', { numeric: true })
+        if (yearCmp !== 0) return yearCmp
+        return (a.title || '').localeCompare(b.title || '', 'ko-KR', { numeric: true })
+      })
   } catch (err) {
     console.warn(`[getUniversityExams] DB 조회 오류 (${univId}):`, err)
     return []
