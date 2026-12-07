@@ -1669,15 +1669,22 @@ export default function PdfExamUploader({
               <div style={{ display: 'flex', alignItems: 'center', gap: '5px', flexWrap: 'wrap' }}>
                 <span style={{ fontSize: '11px', fontWeight: 700, color: '#64748b' }}>빠른 지시:</span>
                 {[
-                  '자연계열 문제는 제외하고 선택한 계열 문항만 추출해 줘.',
-                  '문항카드 1(첫 번째 회차) 문항 세트만 추출해 줘.',
-                  '문항카드 2(두 번째 회차) 문항 세트만 추출해 줘.',
+                  {
+                    label: '채점기준 없는 시험용 (출제의도·해설 → 체크리스트)',
+                    prompt:
+                      '등급표가 없으므로 scoringType은 score로 지정하고, 출제 의도와 문항 해설의 핵심 논점을 세부 채점 체크리스트로 정리해 rawRubricText에 담아줘.',
+                  },
                 ].map((preset, idx) => (
                   <button
                     key={idx}
                     type="button"
                     disabled={isAnalyzingPdf}
-                    onClick={() => setAiInstruction((prev) => (prev.trim() ? `${prev.trim()}\n${preset}` : preset))}
+                    title={preset.prompt}
+                    onClick={() =>
+                      setAiInstruction((prev) =>
+                        prev.trim() ? `${prev.trim()}\n${preset.prompt}` : preset.prompt
+                      )
+                    }
                     style={{
                       padding: '2px 8px',
                       borderRadius: '9999px',
@@ -1689,7 +1696,7 @@ export default function PdfExamUploader({
                       cursor: 'pointer',
                     }}
                   >
-                    + {preset.length > 24 ? `${preset.slice(0, 24)}...` : preset}
+                    + {preset.label}
                   </button>
                 ))}
               </div>
