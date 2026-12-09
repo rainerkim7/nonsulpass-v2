@@ -1270,16 +1270,21 @@ export default function ExamWorkspace({
             </p>
           </div>
 
-          {/* 공식 채점 기준표 + (우측) 채점 프롬프트 보기 · 채점 및 리포트 보기 통합 액션 바 */}
-          <div className="rubric-btn-wrap">
-            <button
-              type="button"
-              className="rubric-open-btn"
-              onClick={() => setShowRubricModal(true)}
-              title={`${currentQ.label} 공식 채점 기준표 및 배점표 확인`}
-            >
-              <ClipboardList size={14} /> {currentQ.label} 공식 채점 기준표 보기
-            </button>
+          {/* (관리자 전용) 공식 채점 기준표 + (우측) 채점 프롬프트 보기 · 채점 및 리포트 보기 통합 액션 바 */}
+          <div
+            className="rubric-btn-wrap"
+            style={!isAdmin ? { justifyContent: 'flex-end' } : undefined}
+          >
+            {isAdmin && (
+              <button
+                type="button"
+                className="rubric-open-btn"
+                onClick={() => setShowRubricModal(true)}
+                title={`${currentQ.label} 공식 채점 기준표 및 배점표 확인`}
+              >
+                <ClipboardList size={14} /> {currentQ.label} 공식 채점 기준표 보기
+              </button>
+            )}
 
             <div className="rubric-right-actions">
               {/* 관리자 전용: 채점 프롬프트 실시간 검사 및 튜닝 모달 오픈 버튼 */}
